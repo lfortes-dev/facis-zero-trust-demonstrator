@@ -22,6 +22,12 @@ spec:
             ports: ["8080"]
             methods: ["POST"]
             paths: ["/internal/substitute", "/internal/replay-check"]
+        # A caller's own readiness asks the store whether it is ready, on the API port: without
+        # this the guard never turns ready under the mesh default deny.
+        - operation:
+            ports: ["8080"]
+            methods: ["GET"]
+            paths: ["/readyz"]
 {{- end }}
 {{- with .Values.database.mesh.selector }}
 {{- if not $.Values.trustDomain }}{{ fail "trustDomain is required with database.mesh.selector" }}{{ end }}
