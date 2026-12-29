@@ -1092,7 +1092,7 @@ run that deleted something logs `upstream token values swept` with the count. Th
 prefix in pages of 1,000 (OpenBao's paginated list), so a large backlog is read, and a run cut by its
 bound keeps what it deleted: the next run goes on from there. What a run found unused is kept in
 the process's memory; a restart only delays the deletion by one more age. A backlog left by an older build is
-removed by these runs. Every statement of the worker is bounded to
+removed by these runs, or at once by [`scripts/cleanup-token-store-kv`](../scripts/cleanup-token-store-kv/README.md). Every statement of the worker is bounded to
 5 s, every attempt to 30 s; a cycle interrupted by shutdown leaves its claim to the staleness sweep.
 
 **Operations.** A token stuck `renewing` beyond the staleness window is released by the next cycle
