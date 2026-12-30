@@ -72,9 +72,9 @@ Why the forwarder is a container of the bridge's pod and not its own release: it
 entry's volume, so it runs in the entry's namespace; next to the bridge it posts over the loopback,
 so the chart needs no second TLS listener, no write credential and no rule admitting a writer, and it
 reuses the bridge's image (both binaries are in it). The cost: the bridge runs in the entry's
-namespace (`ztd-observability`), whose lane between the backends lets its other pods reach the feed
-port too (to read, never to write), and on a ReadWriteOnce volume the pod must run on the entry's
-node (the IONOS cluster has one).
+namespace (`ztd-observability`), and on a ReadWriteOnce volume the pod must run on the entry's node
+(the IONOS cluster has one). The lane between that namespace's backends (the ztd chart's
+`allow-between-backends`) leaves the bridge's pod out, so its other pods do not reach the feed port.
 
 The forwarder posts an event only from a record the zone's node collector read from a pod's log file,
 and only when its `source` is approved for the zone of the file it was found in and, for

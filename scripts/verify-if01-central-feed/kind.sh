@@ -374,15 +374,17 @@ if jq -e '.version == 2 and .as_of_seq == 2 and .panels["guard-a"].state == "all
   verdict reader-reads-snapshot PASS "as_of_seq 2, panel guard-a allowed; /v2/events ids $ids; $(grep -o 'SSL connection using [^ ]*' "$EVID/tls-handshake.txt" | head -1)"
 else verdict reader-reads-snapshot FAIL "snapshot $(head -c 300 "$EVID/snapshot-kind-guard-a.json"); ids '$ids'"; fi
 
+# The executable, not the command line: Node-RED renames its process title (node-red) once started.
 orce cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' >"$EVID/orce-pid1.txt" || true
+pid1_exe=$(orce readlink /proc/1/exe 2>/dev/null) || pid1_exe=""
 orce cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -E '^(FACIS_IF01_BASE_URL|NODE_EXTRA_CA_CERTS)=' | sort >"$EVID/orce-environment.txt" || true
 mounted=$(orce sha256sum /etc/ztd/if01-feed/ca.crt 2>/dev/null | cut -d' ' -f1) || mounted=""
 bridge=$(openssl dgst -sha256 -r "$EVID/ca.crt" | cut -d' ' -f1) || bridge=""
 if [ "$(cat "$EVID/orce-environment.txt")" = "FACIS_IF01_BASE_URL=$feed
 NODE_EXTRA_CA_CERTS=/etc/ztd/if01-feed/ca.crt" ] && [ -n "$mounted" ] && [ "$mounted" = "$bridge" ] \
-   && grep -q '^node ' "$EVID/orce-pid1.txt"; then
-  verdict orce-feed-environment PASS "PID 1 $(cut -c1-60 "$EVID/orce-pid1.txt"): $(paste -sd' ' "$EVID/orce-environment.txt"); the mounted ca.crt is the bridge's (sha256 $bridge)"
-else verdict orce-feed-environment FAIL "PID 1 '$(cut -c1-60 "$EVID/orce-pid1.txt")'; $(paste -sd' ' "$EVID/orce-environment.txt"); mounted ca.crt sha256 '$mounted', the bridge's '$bridge'"; fi
+   && [ "${pid1_exe##*/}" = node ]; then
+  verdict orce-feed-environment PASS "PID 1 $pid1_exe ($(cut -c1-60 "$EVID/orce-pid1.txt" | sed 's/ *$//')): $(paste -sd' ' "$EVID/orce-environment.txt"); the mounted ca.crt is the bridge's (sha256 $bridge)"
+else verdict orce-feed-environment FAIL "PID 1 '${pid1_exe:-unread}' ('$(cut -c1-60 "$EVID/orce-pid1.txt" | sed 's/ *$//')'); $(paste -sd' ' "$EVID/orce-environment.txt"); mounted ca.crt sha256 '$mounted', the bridge's '$bridge'"; fi
 
 # Each exec's output apart from kubectl's own messages (such as the exit code of a refused read).
 orce node -e "$read_feed" >"$EVID/orce-read.json" 2>"$EVID/orce-read.stderr.txt" || true
