@@ -87,8 +87,10 @@ by reason in its JSON log line `feed forwarder counters`: `unstamped` (the recor
 `ztd.source=collector` exactly once, or carries `zone` or `k8s.namespace.name` more than once: a
 record a workload pushed over OTLP), `zone_mismatch` (a source approved for another zone only),
 `unapproved_source`, `namespace_mismatch` (approved here from another namespace),
-`zone_attribute_mismatch` (the record's resource zone is not the file's). The namespace is the
-binding: any pod of an approved namespace can write a line claiming a source approved for it, and
+`zone_attribute_mismatch` (the record's resource zone is not the file's), and of the approved ones
+`oversized` (longer than the 64 KiB line the bridge takes) and `not_one_line` (written over several
+lines, which the bridge would read as several). The namespace is the binding: any pod of an
+approved namespace can write a line claiming a source approved for it, and
 `source` without `@namespace` is taken from any namespace of the zone. `retried` counts failed posts (retried with backoff up to 30 s), `replays` restarts of the
 bridge (every zone read again; the bridge drops what it holds by run_id and seq).
 
