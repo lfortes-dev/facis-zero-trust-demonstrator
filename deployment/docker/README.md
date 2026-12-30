@@ -40,6 +40,12 @@ shared dependencies are raised to this repository's versions, CGO off. The one d
 cgo, the SQLite driver of the TPM endorsement-key database, is never opened here (`verifyEkCert` is
 off) and builds as a stub.
 
+`log-redact/` builds `cmd/log-redact`, a static binary on `scratch` under user 65532, to run the
+W-Stack signer (`crypto-provider-service`) so that the presentations and credentials the signer
+prints never reach its log. The signer's image has no shell, so the binary is copied into the
+signer's pod by an init container; the wallet chart (`deployment/helm/ocm-wallet`) does not use it
+yet.
+
 `trace-echo/` builds the observability proof's instrumented echo (`tools/trace-echo`), which is never
 part of a zone; it is built, scanned and signed with the others.
 

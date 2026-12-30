@@ -170,8 +170,8 @@ tenant of the decision.
 
 ### Feed bridge: versions, ownership and sequencing
 
-The bridge is `cmd/feed-bridge` (`internal/feedbridge`), deployed in the mesh by
-`deployment/helm/feed-bridge`. The client selects the feed version by path:
+The bridge is `cmd/feed-bridge` (`internal/feedbridge`), deployed in the mesh, or behind a TLS proxy
+outside a mesh, by `deployment/helm/feed-bridge`. The client selects the feed version by path:
 [v1](contracts/if01-feed.v1.openapi.yaml) (`/snapshot`, `/events`) stays valid against the v1
 schemas — a v2 event is served in its v1 form and a source v1 does not name (policy evaluators and application mocks)
 is left out — and [v2](contracts/if01-feed.v2.openapi.yaml) (`/v2/snapshot`, `/v2/events`,

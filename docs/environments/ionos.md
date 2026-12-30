@@ -22,6 +22,9 @@ You need:
 - a kubeconfig for the IONOS cluster with rights to create namespaces, cluster roles and bindings
   (kept outside the repository, never committed);
 - Docker with `linux/amd64` support, Helm v4.3.0 and kubectl;
+- OpenSSL 3 or later, for the IF-01 feed's CA check (macOS's `/usr/bin/openssl` is LibreSSL, which
+  has no `-ext`), and, only to renew that CA, `cmctl` (cert-manager's CLI; `kubectl cert-manager` is
+  the same command);
 - Node.js 22 and `npm ci` in this repository, for the acceptance run;
 - this repository checked out.
 
@@ -457,6 +460,126 @@ evidence wait for the go-ahead on the shared clusters.
 ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml KUBE_CONTEXT=cluster-admin@ZeroTrustDemonstrator \
   scripts/install-zone/install.sh plan
 ```
+
+## The IF-01 feed
+
+The ORCE reads the IF-01 v2 security feed (`/v2/snapshot`, `/v2/events`) over HTTPS: it verifies the
+server certificate and sends no client credential. The backends' namespace `ztd-observability` is
+outside the cluster's ambient mesh (section 7 enrols only the plane namespaces), so the feed bridge
+runs in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README), in
+`ztd-observability`, beside the entry. The route of an event:
+
+1. A producer in a zone writes its IF-01 line to stdout; the zone's node collector reads it from the
+   pod's log file, keeps the line verbatim as the record's body, takes the namespace, pod and
+   container from the file's path and stamps the record `ztd.source=collector`.
+2. The collector exports it over mutual TLS to the entry's listener of its zone (zone A 4317, zone B
+   4417). The entry sets the record's `zone` from the listener and writes it to
+   `/var/lib/ztd-logs/<zone>.jsonl` on the volume `otel-entry-logs`.
+3. The forwarder, a container of the bridge's pod, reads those files (backups oldest first, then the
+   current file), keeps each event of a stamped record whose `source` is approved for the zone of its
+   file and, where the approval names one, for the record's namespace (`forwarder.zones`,
+   `source@namespace`), and posts it to the bridge's `/ingest` on the pod's loopback. An event from an
+   unstamped record, claiming another zone's producer, from another namespace, or from a source
+   approved nowhere, is refused and counted.
+4. Envoy in the same pod terminates TLS 1.3 with a certificate from the chart's own cert-manager CA
+   and passes only `GET` of the feed's paths to the bridge. The NetworkPolicy admits the ORCE's pods
+   (`tlsProxy.readers`: namespace `ztd-orce` and the pod labels of the release `orce`,
+   `app.kubernetes.io/name: orce` and `app.kubernetes.io/instance: orce`) to port 8443, and no
+   egress.
+5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443`, which an ORCE chart with
+   `feed` gives the flows as `FACIS_IF01_BASE_URL` (`feed.baseUrl`), with a copy of the CA's
+   `ca.crt`, never its key, among the CAs Node.js trusts (`feed.caSecret`, mounted and named in `NODE_EXTRA_CA_CERTS`). Once,
+   after the bridge is installed and a release whose ORCE chart has `feed` is deployed, with that
+   release's chart (`orce-<version>.tgz`) and the pipeline's driver and flags; its later deploys keep
+   the values (`--reset-then-reuse-values`):
+
+   ```bash
+   kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
+   openssl x509 -in feed-ca.crt -noout -subject -ext nameConstraints
+   kubectl -n ztd-orce create secret generic if01-feed-ca --from-file=ca.crt=feed-ca.crt
+   HELM_DRIVER=configmap helm upgrade orce orce-<version>.tgz -n ztd-orce \
+     --reset-then-reuse-values --rollback-on-failure --wait --timeout 10m \
+     --set-string feed.baseUrl=https://ztd-feed-bridge.ztd-observability.svc:8443 \
+     --set-string feed.caSecret=if01-feed-ca
+   ```
+
+   The `openssl` line shows `subject=CN=ztd-feed-bridge-ca` and, under `X509v3 Name Constraints:
+   critical`, `Permitted:` the two names `DNS:ztd-feed-bridge.ztd-observability.svc` and
+   `DNS:ztd-feed-bridge.ztd-observability.svc.cluster.local`, and `Excluded:` `IP:0.0.0.0/0.0.0.0` and
+   `IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0`. A copy without them comes from a bridge installed by a chart
+   without them: cert-manager does not issue the CA certificate again when only its name constraints
+   change, so an upgrade of the bridge leaves it as it was. Renew it, which keeps its key
+   (`rotationPolicy: Never`), wait until the new certificate is issued (`cmctl renew` only asks for
+   it), check the new copy, then replace ORCE's copy and restart ORCE:
+
+   ```bash
+   rev=$(kubectl -n ztd-observability get certificate ztd-feed-bridge-ca -o jsonpath='{.status.revision}')
+   cmctl renew -n ztd-observability ztd-feed-bridge-ca
+   kubectl -n ztd-observability wait certificate/ztd-feed-bridge-ca \
+     --for=jsonpath='{.status.revision}'=$((rev + 1)) --timeout=2m
+   kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
+   openssl x509 -in feed-ca.crt -noout -ext nameConstraints     # the constraints above, or stop here
+   kubectl -n ztd-orce create secret generic if01-feed-ca --from-file=ca.crt=feed-ca.crt \
+     --dry-run=client -o yaml | kubectl replace -f -
+   kubectl -n ztd-orce rollout restart deploy/orce
+   kubectl -n ztd-orce rollout status deploy/orce --timeout=10m
+   ```
+
+   **Verify:** ORCE's own Node.js reads the feed with nothing but what the chart gave it:
+
+   ```bash
+   kubectl -n ztd-orce exec deploy/orce -c orce -- node -e '
+   const q = require("https").get(process.env.FACIS_IF01_BASE_URL + "/v2/events?run_id=verify", {timeout: 20000}, (r) => {
+     const tls = r.socket.getProtocol(); let b = "";
+     r.on("data", (d) => { b += d; }).on("end", () => console.log(r.statusCode, tls, b.trim()));
+   });
+   q.on("timeout", () => q.destroy(new Error("timeout"))).on("error", (e) => console.log(e.code || e.message));'
+   ```
+
+   `400 TLSv1.3 from_seq required` is the feed reached and trusted: only the bridge answers this
+   (the request names no `from_seq`); Envoy's own answer to a path it does not route, such as one under
+   a wrong path in `feed.baseUrl`, is a bare `404`. Otherwise:
+
+   - `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or another certificate error: `if01-feed-ca` does not hold the
+     bridge's CA. Node.js starts without `NODE_EXTRA_CA_CERTS` when the file holds no certificate, so
+     a wrong CA shows here, not as a pod that fails.
+   - `ERR_TLS_CERT_ALTNAME_INVALID`: `feed.baseUrl` names the bridge by another name than the two its
+     certificate carries, such as `ztd-feed-bridge.ztd-observability`; use the `.svc` name above.
+   - `timeout`: the bridge's NetworkPolicy does not admit this pod (`tlsProxy.readers`).
+   - a `TypeError: Invalid URL` stack trace and exit code 1: the pod has no `FACIS_IF01_BASE_URL`; the
+     release was deployed without `feed`.
+
+   The Verify starts a new Node.js process, which reads the mounted `ca.crt` as it is now. ORCE's own
+   process read it when it started, and the kubelet updates the mounted file about a minute after the
+   Secret changes, so after replacing `if01-feed-ca` the Verify passes before ORCE trusts the new CA:
+   restart ORCE and wait for the rollout, as above, before relying on it. A new CA (the chart's lasts
+   ten years; the server certificate it renews keeps the same CA) takes the Secret replaced and ORCE
+   restarted. The CA's name constraints permit the bridge's two
+   Service names and the names under them, and exclude every IP address. Node.js applies a trust
+   anchor's name constraints (through OpenSSL), so the CA ORCE now trusts for its whole process
+   vouches for no other host there.
+
+The zone gateway's OTLP receiver is open to every data-plane workload, and its logs reach the same
+file as the node collector's. So the gateway's logs pipeline removes every `ztd.source` a client
+sent (a key sent twice included) and sets `workload`, and the forwarder refuses a record that does not
+carry `ztd.source=collector` exactly once, or carries `zone` or `k8s.namespace.name` more than once
+(`unstamped`). A workload therefore cannot push a record that claims another component's namespace
+and passes; the namespace the forwarder checks is the one of the log file the node collector read.
+What this does not cover: any pod of an approved namespace can write a line claiming a source
+approved for that namespace (the binding is the namespace, not the pod or container), and an approval
+without `@namespace` takes the source from any namespace of its zone. Whoever holds a zone's client
+certificate (the node collectors and the gateway) can write stamped records to the entry; the stamp
+is only as strong as that certificate and the nodes.
+
+The bridge keeps its state in memory. A restart of the pod starts it empty, and the forwarder fills it
+again from the oldest file the entry still retains. A run older than the retained files is gone, and
+a run beyond the bridge's budget is answered 410.
+
+`scripts/verify-if01-central-feed/kind.sh` checks this route on kind, and `stamp.sh` the stamp with
+the pinned collector; the ORCE checks of `kind.sh` need an ORCE chart with `feed`, which
+`deployment/helm/orce` does not have yet. Not installed on this cluster yet. It waits for the entry.
+The reader is the ORCE this repository deploys, release `orce` in `ztd-orce`, with the pod labels its
+chart sets; no flow of the image reads the feed yet.
 
 ## Teardown
 

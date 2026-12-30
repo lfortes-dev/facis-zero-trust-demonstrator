@@ -24,7 +24,7 @@ documents its values in its own README.
 | Attested-channel gateway | `deployment/helm/atls-gateway` | new; the zone's attested entry and exit (ZT-28, ZT-65), both roles, startup check against the zone's evidence; proven between two zones on kind | [atls-gateway/README.md](atls-gateway/README.md) |
 | Enrolment server (estserver) | `deployment/helm/estserver` | new; CMC's estserver serving the zone's attester its signed metadata, enrolling nothing, in the management plane | [estserver/README.md](estserver/README.md) |
 | Attester (cmcd) | `deployment/helm/cmcd` | new; CMC's cmcd with the software driver over the pipeline-signed material, which it fetches from the enrolment server, in the management plane | [cmcd/README.md](cmcd/README.md) |
-| IF-01 feed bridge | `deployment/helm/feed-bridge` | new; the feed in the mesh, the UI's identity only | [feed-bridge/README.md](feed-bridge/README.md) |
+| IF-01 feed bridge | `deployment/helm/feed-bridge` | new; the feed in the mesh for the UI's identity only, or behind a TLS proxy with the central entry's forwarder outside a mesh | [feed-bridge/README.md](feed-bridge/README.md) |
 | TSPA re-publication | `deployment/helm/tspa-republish` | in use on zone B (`ztd-train`) | [tspa-republish/README.md](tspa-republish/README.md) |
 | Upstream SPIRE and Istio charts (values only) | `deployment/helm/values` | in use on kind | [values/README.md](values/README.md) |
 
